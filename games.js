@@ -79,14 +79,31 @@ function matchSpoken(alts, w) {
   const ans = answersFor(w).map(bare);
   return alts.some(alt => { const t = bare(alt); return ans.some(a => t === a || t.endsWith(" " + a) || (a.length >= 5 && lev(t, a) <= 1)); });
 }
+// Czech answers: no accents needed, any of the meanings counts, and a different ending is fine (unavená / unavený)
+const czNorm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\(.*?\)/g, " ").replace(/[^a-z ]/g, " ").replace(/\b(se|si|to|ten|ta|je|jsem|byt)\b/g, " ").replace(/\s+/g, " ").trim();
+function czAnswers(w) { return w.cz.split(/[;,\/]| nebo /).map(czNorm).filter(Boolean); }
+function matchCz(alts, w) {
+  const ans = czAnswers(w);
+  const close = (t, a) => {
+    if (!t || !a) return false;
+    if (t === a || (a.length >= 4 && t.includes(a)) || (t.length >= 4 && a.includes(t))) return true;
+    if (lev(t, a) <= (a.length >= 7 ? 2 : 1)) return true;
+    // same word with another ending: compare the beginnings of the words
+    return t.split(" ").some(x => a.split(" ").some(y => { if (x.length < 4 || y.length < 4) return false; let i = 0; while (i < x.length && x[i] === y[i]) i++; return i >= Math.max(4, Math.min(x.length, y.length) - 2); }));
+  };
+  return alts.some(alt => ans.some(a => close(czNorm(alt), a)));
+}
 // finish(level, info): level = "produced" | "almost" | "chose" | "missed"
-function askWord(area, k, finish) {
-  const w = WORDS[k];
+// dir "en": she sees and hears the English word and says or writes what it means in Czech (the main way, for reading and listening)
+// dir "cz": she sees the Czech word and says or writes it in English
+function askWord(area, k, finish, dir) {
+  const w = WORDS[k], toCz = dir === "en";
   let tries = 0, over = false;
   area.innerHTML = "";
-  area.append(el("div", "prompt cz", esc(w.cz)));
+  if (toCz) { const p = el("div", "prompt en-word", esc(w.en)); p.append(speakBtn(w.en, "lg")); area.append(p); setTimeout(() => say(w.en), 250); }
+  else area.append(el("div", "prompt cz", esc(w.cz)));
   const zone = el("div", "produce-zone"); area.append(zone);
-  zone.append(el("p", "help center", SR ? "Řekni 🎤 nebo napiš ✏️ anglicky:" : "Napiš ✏️ anglicky:"));
+  zone.append(el("p", "help center", toCz ? (SR ? "Co to znamená? Řekni 🎤 nebo napiš ✏️ česky:" : "Co to znamená? Napiš ✏️ česky:") : (SR ? "Řekni 🎤 nebo napiš ✏️ anglicky:" : "Napiš ✏️ anglicky:")));
   const heard = el("p", "heard"); heard.hidden = true;
   const row = el("div", "produce");
   if (SR) {
@@ -94,12 +111,12 @@ function askWord(area, k, finish) {
     mic.onclick = () => {
       if (over) return;
       try { speechSynthesis.cancel(); } catch (e) { }
-      const rec = new SR(); rec.lang = "en-GB"; rec.maxAlternatives = 5; rec.interimResults = false;
+      const rec = new SR(); rec.lang = toCz ? "cs-CZ" : "en-GB"; rec.maxAlternatives = 5; rec.interimResults = false;
       mic.classList.add("listening"); mic.innerHTML = "👂 Poslouchám…";
       rec.onresult = e => {
         const alts = [...e.results[0]].map(a => a.transcript);
         heard.hidden = false; heard.innerHTML = "Slyšela jsem: „" + esc(alts[0]) + "“";
-        if (matchSpoken(alts, w)) return done("produced");
+        if (toCz ? matchCz(alts, w) : matchSpoken(alts, w)) return done("produced");
         miss();
       };
       rec.onerror = () => { heard.hidden = false; heard.textContent = "Mikrofon teď nefunguje – zkus to napsat ✏️"; };
@@ -108,7 +125,7 @@ function askWord(area, k, finish) {
     };
     row.append(mic);
   }
-  const inp = el("input", "answer"); inp.autocomplete = "off"; inp.spellcheck = false; inp.setAttribute("autocapitalize", "off"); inp.setAttribute("aria-label", "Napiš anglicky");
+  const inp = el("input", "answer"); inp.autocomplete = "off"; inp.spellcheck = false; inp.setAttribute("autocapitalize", "off"); inp.setAttribute("aria-label", toCz ? "Napiš česky" : "Napiš anglicky");
   const chk = el("button", "btn primary", "Zkontrolovat");
   const typeRow = el("div", "answer-row"); typeRow.append(inp, chk);
   row.append(typeRow);
@@ -117,9 +134,12 @@ function askWord(area, k, finish) {
   const check = () => {
     if (over) return;
     if (!inp.value.trim()) { inp.focus(); return; }
-    const r = matchTyped(inp.value, w);
-    if (r === "ok") return done("produced");
-    if (r === "almost") return done("almost", inp.value.trim());
+    if (toCz) { if (matchCz([inp.value], w)) return done("produced"); }
+    else {
+      const r = matchTyped(inp.value, w);
+      if (r === "ok") return done("produced");
+      if (r === "almost") return done("almost", inp.value.trim());
+    }
     inp.classList.add("bad"); setTimeout(() => inp.classList.remove("bad"), 700);
     miss();
   };
@@ -135,12 +155,13 @@ function askWord(area, k, finish) {
   function options() {
     if (over) return;
     zone.innerHTML = "";
-    zone.append(el("p", "help center", "Nevadí! Vyber, které slovo to je:"));
+    zone.append(el("p", "help center", toCz ? "Nevadí! Vyber, co to znamená:" : "Nevadí! Vyber, které slovo to je:"));
     const opts = el("div", "opts");
-    shuffle([w].concat(others(k, 2, "en"))).forEach(x => {
-      const b = el("button", "opt", "<span>" + esc(x.en) + "</span>"); b.type = "button";
+    const field = toCz ? "cz" : "en";
+    shuffle([w].concat(others(k, 2, field))).forEach(x => {
+      const b = el("button", "opt", "<span>" + esc(x[field]) + "</span>"); b.type = "button"; b.dataset.key = x.key;
       b.onclick = () => pickIt(x.key === k, b);
-      b.append(speakBtn(x.en, "in-opt"));
+      if (!toCz) b.append(speakBtn(x.en, "in-opt"));
       opts.append(b);
     });
     const no = el("button", "opt dunno", "🤷 Pořád nevím");
@@ -149,7 +170,7 @@ function askWord(area, k, finish) {
     function pickIt(ok, b) {
       $$("button.opt", zone).forEach(x => x.disabled = true);
       if (b) b.classList.add(ok ? "right" : "wrong");
-      if (!ok) $$("button.opt", zone).forEach(x => { const s = $("span", x); if (s && s.textContent === w.en) x.classList.add("right"); });
+      if (!ok) $$("button.opt", zone).forEach(x => { if (x.dataset.key === k) x.classList.add("right"); });
       ok ? ding() : bloop();
       setTimeout(() => { over = true; const keep = opts; zone.innerHTML = ""; zone.append(keep); finish(ok ? "chose" : "missed"); }, 700);
     }
@@ -157,35 +178,60 @@ function askWord(area, k, finish) {
   setTimeout(() => inp.focus({ preventScroll: true }), 100);
 }
 
-/* ---------- 1. Word check: which words does she already know? ---------- */
-function gWordCheck(host, o, done) {
-  const keys = [];
-  for (let i = S.checked; i < CHECK_ORDER.length && keys.length < (o.n || 8); i++) { if (wstate(CHECK_ORDER[i]).st === "new") keys.push(CHECK_ORDER[i]); }
-  if (!keys.length) return done({ right: 0, total: 0, skip: true });
-  const box = stage(host, "🔍 Které slovo už znáš?", "Řekni nebo napiš slovo anglicky. Když nevíš, dostaneš tři možnosti. Když ani pak ne, je to <b>úplně v pořádku</b> – to slovo se naučíme.");
-  let i = 0, right = 0;
-  const area = el("div", "q-area"); box.append(area);
-  function show() {
-    counterLine(box, i, keys.length);
-    const k = keys[i], w = WORDS[k];
-    askWord(area, k, (level, typed) => {
+/* ---------- 1. Sorting: tick off big chunks of words she already knows ---------- */
+// She reads each English word (or taps 🔊) and says what it means. Tap once = I don't know it (🟧),
+// twice = I half know it (🟨). Words nobody tapped are known and are never studied.
+function sortBoard(host, g, onDone, opts) {
+  opts = opts || {};
+  const box = stage(host, "🧺 Roztřiď slova: " + esc(g.name), "Přečti si každé slovo a řekni, co znamená. <b>Klepni jen na slova, která neznáš</b> 🟧. Dvakrát = trochu znám 🟨. Na ostatní neklepej – ta umíš a už je nebudeme učit. 🌳");
+  const mark = {};   // key -> 1 dunno, 2 half
+  g.keys.forEach(k => { const st = wstate(k); if (S.sorted[g.id] && st.st === "wait") mark[k] = 1; else if (S.sorted[g.id] && st.st === "learn" && st.half) mark[k] = 2; });
+  const tools = el("div", "sort-tools");
+  const czBtn = el("button", "btn ghost small-btn", "👀 Ukázat česky");
+  let showCz = false;
+  czBtn.onclick = () => { showCz = !showCz; grid.classList.toggle("show-cz", showCz); czBtn.textContent = showCz ? "🙈 Schovat češtinu" : "👀 Ukázat česky"; };
+  const tally = el("span", "sort-tally");
+  tools.append(czBtn, tally); box.append(tools);
+  const grid = el("div", "chips"); box.append(grid);
+  function count() { const v = Object.values(mark); tally.innerHTML = "🟧 " + v.filter(x => x === 1).length + " &nbsp; 🟨 " + v.filter(x => x === 2).length + " &nbsp; 🌳 " + (g.keys.length - v.length); }
+  g.keys.forEach(k => {
+    const w = WORDS[k], st = wstate(k);
+    const learning = st.st === "learn" && !st.half;
+    const c = el("button", "chip" + (learning ? " learning" : ""), "<b>" + esc(w.en) + "</b><small>" + esc(w.cz) + "</small>"); c.type = "button";
+    const paint = () => { c.classList.toggle("dunno", mark[k] === 1); c.classList.toggle("half", mark[k] === 2); };
+    c.onclick = () => { if (learning) { say(w.en); return; } mark[k] = ((mark[k] || 0) + 1) % 3; if (!mark[k]) delete mark[k]; paint(); count(); pop(); };
+    const s = speakBtn(w.en, "in-chip"); c.append(s);
+    paint(); grid.append(c);
+  });
+  count();
+  if (g.keys.some(k => wstate(k).st === "learn" && !wstate(k).half)) box.append(el("p", "small", "🌱 = to slovo se už učíš."));
+  nextBtn(box, opts.label || "Hotovo ✓", () => {
+    let known = 0;
+    g.keys.forEach(k => {
       const st = wstate(k);
-      S.checked = Math.max(S.checked, CHECK_ORDER.indexOf(k) + 1);
-      const L = o.date ? logFor(o.date) : null;
-      const note = () => { if (L) { L.check = L.check || []; if (!L.check.includes(k)) L.check.push(k); } };
-      if (level === "produced") { st.st = "known"; st.rc = realDay() + 14; right++; ding(); feedback(area, true, praise() + " <b>" + esc(w.en) + "</b> +1 🌳"); }
-      else if (level === "almost") { st.st = "known"; st.rc = realDay() + 14; right++; ding(); addTricky("s:" + w.en.toLowerCase(), { t: "spell", a: w.en }, o.date); feedback(area, "almost", "Ano! Přesně se to píše: <b class='big-ans'>" + esc(w.en) + "</b> +1 🌳"); }
-      else if (level === "chose") { repeatWord(k); note(); feedback(area, "almost", "Dobře, poznala jsi ho! 👍 <b>" + esc(w.en) + "</b> = " + esc(w.cz) + "<br>Ještě si ho zopakujeme 🔁"); }
-      else { st.st = "wait"; note(); feedback(area, "almost", "<b>" + esc(w.en) + "</b> = " + esc(w.cz) + "<br>Tohle se naučíme! 🌱"); }
-      say(w.en);
-      save();
-      nextBtn(area, i + 1 < keys.length ? "Další →" : "Hotovo →", () => { i++; i < keys.length ? show() : done({ right, total: keys.length }); });
+      if (st.st === "learn" && !st.half) return;
+      if (mark[k] === 1) { if (st.st === "learn") { delete st.half; } else st.st = "wait"; }
+      else if (mark[k] === 2) { if (st.st !== "learn") repeatWord(k); }
+      else { st.st = "known"; delete st.half; known++; }
     });
-  }
-  show();
+    S.sorted[g.id] = todayStr(); save();
+    onDone({ known, total: g.keys.length });
+  });
+}
+// lesson step: one chunk a day, while there are chunks left
+function gSort(host, o, done) {
+  const g = o.group || nextSortGroup();
+  if (!g) return done({ skip: true });
+  sortBoard(host, g, r => {
+    const box = stage(host, "🧺 Hotovo!", "");
+    box.append(el("p", "big-sub", r.known ? "Tahle slova už umíš: <b>" + r.known + " z " + r.total + "</b> 🌳🌳🌳" : "Všechna jsou nová – to nevadí, naučíme se je 🌱"));
+    box.append(el("p", "small", "Roztříděno " + sortedCount() + " z " + SORT_GROUPS.length + " skupin."));
+    if (r.known) fanfare();
+    nextBtn(box, "Dál →", () => done({ right: r.known, total: r.total }));
+  });
 }
 
-/* ---------- 2. Review of her words (Czech -> English): say or write, then options ---------- */
+/* ---------- 2. Review of her words (English -> Czech): say or write, then options ---------- */
 function reviewKeys(date) {
   const now = realDay(), learning = learningKeys();
   const today = S.dayWord[date];
@@ -196,20 +242,18 @@ function reviewKeys(date) {
 function gReview(host, o, done) {
   const keys = o.keys || reviewKeys(o.date);
   if (!keys.length) return done({ right: 0, total: 0, skip: true });
-  const box = stage(host, "🔁 Opakování", "Tvoje slova z minulých dnů. Řekni nebo napiš je anglicky.");
+  const box = stage(host, "🔁 Opakování", "Tvoje slova z minulých dnů. Co znamenají česky?");
   let i = 0, right = 0;
   const area = el("div", "q-area"); box.append(area);
   function show() {
     counterLine(box, i, keys.length);
     const k = keys[i], w = WORDS[k], st = wstate(k);
     askWord(area, k, level => {
-      if (level === "produced") { right++; rightAnswer(k); ding(); feedback(area, true, praise() + " <b>" + esc(w.en) + "</b>"); }
-      else if (level === "almost") { right++; rightAnswer(k); ding(); addTricky("s:" + w.en.toLowerCase(), { t: "spell", a: w.en }, o.date); feedback(area, "almost", "Ano! Přesně se to píše: <b class='big-ans'>" + esc(w.en) + "</b>"); }
-      else if (level === "chose") { st.due = realDay() + 1; save(); const L = logFor(o.date); if (!L.miss.includes(k)) L.miss.push(k); feedback(area, "almost", "Poznala jsi ho 👍 Zítra si ho zkusíš říct nebo napsat sama: <b>" + esc(w.en) + "</b> 📝"); }
+      if (level === "produced" || level === "almost") { right++; rightAnswer(k); ding(); feedback(area, true, praise() + " <b>" + esc(w.en) + "</b> = " + esc(w.cz)); }
+      else if (level === "chose") { st.due = realDay() + 1; save(); const L = logFor(o.date); if (!L.miss.includes(k)) L.miss.push(k); feedback(area, "almost", "Poznala jsi ho 👍 Zítra si ho zkusíš říct sama: <b>" + esc(w.en) + "</b> = " + esc(w.cz) + " 📝"); }
       else { wrongAnswer(k, o.date); feedback(area, "almost", soft() + " <b>" + esc(w.en) + "</b> = " + esc(w.cz) + " 📝"); }
-      say(w.en);
       nextBtn(area, i + 1 < keys.length ? "Další →" : "Hotovo →", () => { i++; i < keys.length ? show() : done({ right, total: keys.length }); });
-    });
+    }, "en");
   }
   show();
 }
@@ -234,6 +278,7 @@ function wordCard(k, big) {
     const b = speakBtn(s[2]); $(".ex", row).append(b);
     card.append(row);
   });
+  if (!w.senses && w.ex) { const row = el("div", "sense phrase"); row.innerHTML = '<div class="pos"><b>VĚTA</b><small>z maturity</small></div><div class="ex"><div class="sent">' + markWord(w.ex, w.en) + "</div></div>"; $(".ex", row).append(speakBtn(w.ex)); card.append(row); }
   if (!w.senses && w.forms) card.append(el("p", "forms", "Tvary: " + esc(w.forms)));
   if (!w.senses) card.append(el("p", "help", "Téma: " + esc(w.topic)));
   return card;
@@ -307,7 +352,9 @@ function grammarItems(date, kind, n) {
   const howMany = earlier.length ? 4 : n;   // in week 1 there is nothing older to mix in
   const mine = Array.from({ length: Math.min(howMany, cur.length) }, (_, j) => cur[(start + j) % cur.length]);
   const tricky = trickyOf("grammar").filter(t => t.kind === kind).slice(0, 1).map(t => ({ id: t.id, it: t.it }));
-  const old = shuffle(earlier).slice(0, n - mine.length - tricky.length);
+  // the future (week 2) and irregular verbs (week 3) are her weak spots: one of each keeps coming back
+  const focus = [1, 2].filter(w => w < wk).map(w => pick(earlier.filter(x => x.id.startsWith("g" + w + kind)))).filter(Boolean);
+  const old = focus.concat(shuffle(earlier)).slice(0, n - mine.length - tricky.length);
   const all = []; const seen = new Set();
   mine.concat(tricky, old).forEach(x => { if (x && !seen.has(x.id)) { seen.add(x.id); all.push(x); } });
   return shuffle(all).slice(0, n);
@@ -315,7 +362,7 @@ function grammarItems(date, kind, n) {
 
 /* ---------- 5. Shoot the wrong ones (exam part 9) ---------- */
 function gShoot(host, o, done) {
-  const items = o.items || grammarItems(o.date, "shoot", 6);
+  const items = o.items || grammarItems(o.date, "shoot", o.n || 6);
   if (!items.length) return done({ skip: true });
   const box = stage(host, "🎯 Sestřel špatné odpovědi", "Klikni na <b>špatné</b> odpovědi a sestřel je 💥. Tu <b>správnou</b> nech letět do věty.");
   let i = 0, right = 0;
@@ -360,7 +407,7 @@ function gShoot(host, o, done) {
 
 /* ---------- 6. One-word gap (exam part 10) ---------- */
 function gGap(host, o, done) {
-  const items = o.items || grammarItems(o.date, "gap", 5);
+  const items = o.items || grammarItems(o.date, "gap", o.n || 5);
   if (!items.length) return done({ skip: true });
   const box = stage(host, "✏️ Doplň jedno slovo", "Slož chybějící slovo z písmenek. Nápověda je česky.");
   let i = 0, right = 0;
@@ -650,7 +697,7 @@ function pickKeys(n) {
   return out;
 }
 function gPick(host, o, done) {
-  const keys = o.keys || pickKeys(6);
+  const keys = o.keys || pickKeys(o.n || 6);
   if (keys.length < 2) return done({ skip: true });
   const box = stage(host, "👂 Poslouchej a vyber", "Uslyšíš anglické slovo. Vyber, co znamená <b>česky</b>.");
   let i = 0, right = 0;
@@ -682,7 +729,7 @@ function gPick(host, o, done) {
 
 /* ---------- 12. Memory pairs (English - Czech) ---------- */
 function gMemory(host, o, done) {
-  const keys = (o.keys || pickKeys(5)).slice(0, 5);
+  const keys = (o.keys || pickKeys(o.n || 5)).slice(0, o.n || 5);
   if (keys.length < 3) return done({ skip: true });
   const box = stage(host, "🃏 Pexeso", "Najdi dvojice: anglické slovo + české slovo.");
   const grid = el("div", "memory"); box.append(grid);
@@ -726,4 +773,193 @@ function gFits(host, o, done) {
     };
     offers.append(b);
   });
+}
+
+/* ---------- 14. Same meaning? (reading and listening: the question rewords the text) ---------- */
+// level grows with the weeks: synonyms first, then rewordings from real tests, then trap words
+function levelPool(items, lvlIdx, date, maxLvl, seenKey, n) {
+  const wk = weekOf(date || todayStr());
+  const top = Math.min(maxLvl, 1 + Math.floor(wk / 2));
+  const tagged = items.map((it, i) => ({ i, it })).filter(x => x.it[lvlIdx] <= top);
+  const seen = new Set(S[seenKey]);
+  const fresh = x => !seen.has(x.i);
+  const atTop = shuffle(tagged.filter(x => x.it[lvlIdx] === top)), lower = shuffle(tagged.filter(x => x.it[lvlIdx] < top));
+  const byFresh = arr => arr.filter(fresh).concat(arr.filter(x => !fresh(x)));
+  const want = Math.ceil(n * (lower.length ? 0.6 : 1));
+  const out = byFresh(atTop).slice(0, want);
+  return shuffle(out.concat(byFresh(lower).slice(0, n - out.length)));
+}
+function markSeen(seenKey, i, total) { const a = S[seenKey]; if (!a.includes(i)) a.push(i); if (a.length >= total - 3) S[seenKey] = [i]; save(); }
+function gSame(host, o, done) {
+  const items = levelPool(SAME, 3, o.date, 3, "sameSeen", o.n || 6);
+  const box = stage(host, "👯 Stejný význam?", "Říkají obě věty <b>to samé</b>? V testu je otázka skoro vždy napsaná <b>jinými slovy</b> než text.");
+  let i = 0, right = 0;
+  const area = el("div", "q-area"); box.append(area);
+  function show() {
+    counterLine(box, i, items.length);
+    const { i: idx, it } = items[i];
+    area.innerHTML = "";
+    const pair = el("div", "same-pair");
+    [it[0], it[1]].forEach((s, j) => { const p = el("div", "prompt sentence same-s", "<small>" + (j ? "B" : "A") + "</small> " + esc(s)); p.append(speakBtn(s)); pair.append(p); });
+    area.append(pair);
+    setTimeout(() => { say(it[0]); }, 300);
+    const opts = el("div", "opts two");
+    [[1, "✅ Stejné"], [0, "❌ Něco jiného"]].forEach(([v, lab]) => {
+      const b = el("button", "opt", lab);
+      b.onclick = () => {
+        $$("button.opt", area).forEach(y => y.disabled = true);
+        const ok = v === it[2]; b.classList.add(ok ? "right" : "wrong");
+        if (!ok) $$("button.opt", area).forEach(y => { if (y !== b) y.classList.add("right"); });
+        const why = it[4] ? "<br><small>💡 " + esc(it[4]) + "</small>" : "";
+        if (ok) { right++; ding(); feedback(area, true, praise() + (it[2] ? " Říkají to samé, jen jinými slovy." : " Tohle znamená něco jiného.") + why); }
+        else { bloop(); feedback(area, "almost", (it[2] ? "Ve skutečnosti říkají <b>to samé</b>, jen jinými slovy." : "Pozor, znamená to <b>něco jiného</b>.") + why); }
+        markSeen("sameSeen", idx, SAME.length);
+        nextBtn(area, i + 1 < items.length ? "Další →" : "Hotovo →", () => { i++; i < items.length ? show() : done({ right, total: items.length }); });
+      };
+      opts.append(b);
+    });
+    area.append(opts);
+  }
+  show();
+}
+
+/* ---------- 15. Small words (listening: words that shrink and join in fast speech) ---------- */
+function gSmall(host, o, done) {
+  const items = levelPool(SMALL, 4, o.date, 4, "smallSeen", o.n || 6);
+  const box = stage(host, "👂 Malá slovíčka", "Poslechni si větu a vyber, co přesně slyšíš. Malá slova se v rychlé řeči zkracují a slévají: <b>I'd</b> = I would nebo I had.");
+  let i = 0, right = 0;
+  const area = el("div", "q-area"); box.append(area);
+  function show() {
+    counterLine(box, i, items.length);
+    const { i: idx, it } = items[i];
+    area.innerHTML = "";
+    const ctr = el("div", "play-row");
+    const p1 = el("button", "btn big-play", SPK + " Přehrát"); p1.onclick = () => say(it[0], Math.max(S.rate, 0.95));
+    const p2 = el("button", "btn", "🐢 Pomalu"); p2.onclick = () => say(it[0], 0.6);
+    ctr.append(p1, p2); area.append(ctr);
+    setTimeout(() => say(it[0], Math.max(S.rate, 0.95)), 300);
+    area.append(el("div", "prompt sentence", esc(it[1]).replace("___", "<u>&nbsp;?&nbsp;</u>")));
+    const opts = el("div", "opts" + (it[2].length === 2 ? " two" : ""));
+    shuffle(it[2]).forEach(x => {
+      const b = el("button", "opt", "<span>" + esc(x) + "</span>");
+      b.onclick = () => {
+        $$("button.opt", area).forEach(y => y.disabled = true);
+        const ok = x === it[3]; b.classList.add(ok ? "right" : "wrong");
+        if (!ok) $$("button.opt", area).forEach(y => { if ($("span", y).textContent === it[3]) y.classList.add("right"); });
+        const full = esc(it[1]).replace("___", "<b>" + esc(it[3]) + "</b>");
+        if (ok) { right++; ding(); feedback(area, true, praise() + "<br>" + full); }
+        else { bloop(); feedback(area, "almost", "Slyšela jsi: „" + esc(it[0]) + "“<br>= " + full); }
+        markSeen("smallSeen", idx, SMALL.length);
+        nextBtn(area, i + 1 < items.length ? "Další →" : "Hotovo →", () => { i++; i < items.length ? show() : done({ right, total: items.length }); });
+      };
+      opts.append(b);
+    });
+    area.append(opts);
+  }
+  show();
+}
+
+/* ---------- 16. Link the words (as in the PAPE app): where do the words join in fast speech? ---------- */
+// The sentences come from the grammar of the week, so she meets the same grammar again, this time by ear.
+// The links are found by rule: a consonant sound joins the next vowel (get~up), the same consonant joins (bus~stop);
+// a vowel or r before a vowel can join (the^end, where^are), which is fine either way.
+function endSound(w) {
+  w = w.toLowerCase().replace(/[^a-z']/g, "");
+  if (!w) return "";
+  if (/(re|r)$/.test(w) && !/(ure)$/.test(w) || w === "there" || w === "where") return "r";
+  if (/[yw]$/.test(w)) return "glide";
+  if (/(gh)$/.test(w)) return /(enough|laugh|cough|tough|rough)$/.test(w) ? "f" : "vowel";
+  if (/[aiou]$/.test(w)) return "vowel";
+  if (/e$/.test(w)) return w.length <= 3 ? "vowel" : (w.slice(-2, -1).match(/[aeiou]/) ? "vowel" : w.slice(-2, -1));
+  if (/(th|sh|ch)$/.test(w)) return w.slice(-2);
+  if (/(ng)$/.test(w)) return "ng";
+  return w.slice(-1);
+}
+function startSound(w) {
+  const raw = w.replace(/^[^A-Za-z0-9]+/, "");
+  if (/^(8|11(?!\d)|18(?!\d))/.test(raw)) return "vowel";
+  w = raw.toLowerCase();
+  if (!w || /^[0-9]/.test(w)) return "num";
+  if (/^(hour|honest|honour)/.test(w)) return "vowel";
+  if (/^(one|once|use|usual|univers|uniform|europe|eu)/.test(w)) return "cons";
+  if (/^[aeiou]/.test(w)) return "vowel";
+  if (/^(th|sh|ch|ph|wh)/.test(w)) return w.slice(0, 2);
+  return w[0];
+}
+function linkify(s) {
+  const ws = s.split(/\s+/).filter(Boolean);
+  let out = ws[0];
+  for (let k = 1; k < ws.length; k++) {
+    const a = ws[k - 1], b = ws[k];
+    let j = " ";
+    if (!/[,.!?;:–—-]$/.test(a) && /^[A-Za-z0-9']/.test(b) && /[A-Za-z']$/.test(a)) {
+      const e = endSound(a), st = startSound(b);
+      const lastL = a.toLowerCase().replace(/[^a-z]/g, "").slice(-1), firstL = b.toLowerCase().replace(/[^a-z]/g, "")[0];
+      if (lastL && lastL === firstL) j = "~";   // the same letter joins: does‿she, bus‿stop, want‿to
+      else if (st === "vowel") j = (e === "vowel" || e === "glide" || e === "r") ? "^" : "~";
+      else if (e && e === st && e !== "vowel" && e !== "glide") j = "~";
+      else if ((e === "t" && st === "d") || (e === "d" && st === "t")) j = "^";
+    }
+    out += j + b;
+  }
+  return out;
+}
+function grammarSentences(wk) {
+  const g = GRAMMAR[wk], out = [];
+  const fill = (s, a) => (a === "—" ? s.replace(/ ?___ ?/, " ") : a[0] === "'" ? s.replace(/ ?___/, a) : s.replace("___", a)).replace(/\s*\([^)]*\)/g, "").replace(/\s+/g, " ").trim();
+  (g.shoot || []).forEach(it => out.push(fill(it[0], it[1])));
+  (g.gap || []).forEach(it => out.push(fill(it[0], it[1])));
+  return out.map(linkify).filter(t => t.includes("~"));
+}
+function linkItems(date, n, free) {
+  const wk = weekOf(date || todayStr());
+  let pool = grammarSentences(wk);
+  if (free || pool.length < n) { for (let w = 0; w <= wk; w++) if (w !== wk) pool = pool.concat(grammarSentences(w)); return shuffle(pool).slice(0, n); }
+  const d = ((dayNum(date) % 7) + 7) % 7;
+  return Array.from({ length: n }, (_, j) => pool[(d * n + j) % pool.length]);
+}
+function gLink(host, o, done) {
+  const items = linkItems(o.date, o.n || 3, o.free);
+  const box = stage(host, "🔗 Spoj slova", "Klepni <b>mezi slova, která se v rychlé řeči spojí</b>.<br><small>Souhláska + samohláska: <b>pick‿it‿up</b>. Stejné písmeno na konci a na začátku: <b>does‿she</b>, <b>bus‿stop</b>.</small>");
+  let i = 0, right = 0;
+  const area = el("div", "q-area"); box.append(area);
+  function show() {
+    counterLine(box, i, items.length);
+    const t = items[i], plain = t.replace(/[~^]/g, " ");
+    const ws = t.split(/[ ~^]/), kinds = [...t].filter(c => " ~^".includes(c));
+    area.innerHTML = "";
+    const ctr = el("div", "play-row");
+    const p1 = el("button", "btn big-play", SPK + " Přehrát"); p1.onclick = () => say(plain, Math.max(S.rate, 0.95));
+    const p2 = el("button", "btn", "🐢 Pomalu"); p2.onclick = () => say(plain, 0.6);
+    ctr.append(p1, p2); area.append(ctr);
+    setTimeout(() => say(plain, Math.max(S.rate, 0.95)), 300);
+    const sent = el("p", "linksent");
+    ws.forEach((w, k) => {
+      const s = el("span", "lk", "<span>" + esc(w) + "</span>");
+      if (k < ws.length - 1) { const g = el("button", "lgap"); g.type = "button"; g.setAttribute("aria-label", "Spojit " + w + " a " + ws[k + 1]); s.append(g); }
+      sent.append(s);
+    });
+    area.append(sent);
+    const gaps = $$(".lgap", sent); let over = false;
+    const chk = el("button", "btn primary", "Zkontrolovat"); chk.disabled = true;
+    gaps.forEach(g => g.onclick = () => { if (over) return; g.classList.toggle("on"); pop(); chk.disabled = !$(".lgap.on", sent); });
+    const ctl = el("div", "center"); ctl.append(chk); area.append(ctl);
+    chk.onclick = () => {
+      over = true; ctl.remove(); let errors = 0;
+      gaps.forEach((g, k) => {
+        const on = g.classList.contains("on"); g.classList.add("on");
+        if (kinds[k] === "~") { g.classList.add(on ? "right" : "late"); if (!on) errors++; }
+        else if (on && kinds[k] === "^") g.classList.add("right");
+        else if (on) { g.classList.add("wrong"); errors++; }
+        else g.classList.remove("on");
+      });
+      const linked = "<b class='linked'>" + esc(t.replace(/\^/g, " ").replace(/~/g, "‿")) + "</b>";
+      const tip = "<br>🗣️ Teď to řekni nahlas třikrát: pomalu, normálně, rychle.";
+      if (!errors) { right++; ding(); feedback(area, true, praise() + " Našla jsi všechna spojení!<br>" + linked + tip); }
+      else { bloop(); feedback(area, "almost", "Skoro! Zelená a žlutá jsou spojení.<br>" + linked + tip); }
+      say(plain, 0.7);
+      nextBtn(area, i + 1 < items.length ? "Další →" : "Hotovo →", () => { i++; i < items.length ? show() : done({ right, total: items.length }); });
+    };
+  }
+  show();
 }

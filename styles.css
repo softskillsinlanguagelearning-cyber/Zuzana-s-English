@@ -280,3 +280,47 @@ main { max-width: 880px; margin: 0 auto; padding: 18px max(14px, 3vw) 60px; }
 @keyframes pulse { 50% { transform: scale(1.03); } }
 .heard { text-align: center; color: var(--bark); margin: 10px 0 0; }
 .dunno-link { display: flex; margin: 14px auto 0; }
+
+/* sorting chunks of words */
+.sort-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
+.small-btn { font-size: 16px; padding: 6px 12px; }
+.sort-tally { font-size: 17px; color: var(--mute); }
+.chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.chip { display: inline-flex; flex-direction: column; align-items: flex-start; position: relative; padding: 8px 48px 8px 14px; min-height: 56px; border-radius: 14px; border: 3px solid var(--line); background: #fff; text-align: left; }
+.chip b { font-size: 21px; font-weight: 600; }
+.chip small { display: none; font-size: 15px; color: var(--bark); line-height: 1.2; }
+.chips.show-cz .chip small { display: block; }
+.chip .in-chip { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; }
+.chip .in-chip svg { width: 18px; height: 18px; }
+.chip.dunno { border-color: var(--noun); background: var(--noun-bg); }
+.chip.dunno b::before { content: "🟧 "; font-size: 15px; }
+.chip.half { border-color: var(--sun); background: var(--sun-soft); }
+.chip.half b::before { content: "🟨 "; font-size: 15px; }
+.chip.learning { opacity: .65; }
+.chip.learning b::before { content: "🌱 "; font-size: 15px; }
+.sort-list h3 { margin: 18px 0 6px; color: var(--green-d); }
+.sort-row { display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 10px; padding: 10px 14px; margin: 6px 0; border-radius: 14px; border: 2px solid var(--line); background: #fff; text-align: left; }
+.sort-row small { color: var(--mute); font-size: 15px; white-space: nowrap; }
+.sort-row.done { background: var(--ok-bg); border-color: #bfe3cb; }
+.sort-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--sun-soft); border: 2px solid #f1dfa6; border-radius: var(--r); padding: 14px 18px; margin: 14px 0; }
+.sort-card small { display: block; color: var(--mute); font-size: 15px; }
+
+/* English word to explain in Czech */
+.prompt.en-word { color: var(--green-d); font-size: clamp(30px, 7vw, 42px); }
+
+/* same meaning? */
+.same-pair { display: grid; gap: 10px; margin-bottom: 14px; }
+.same-s { justify-content: flex-start; text-align: left; margin: 0; }
+.same-s small { font-weight: 700; color: var(--green); }
+
+/* link the words (as in the PAPE app) */
+.linksent { display: flex; flex-wrap: wrap; justify-content: center; row-gap: 8px; font-size: clamp(22px, 5vw, 28px); font-weight: 600; margin: 14px 0; }
+.lk { display: inline-flex; align-items: center; }
+.lgap { width: 34px; height: 50px; border: 0; background: transparent; position: relative; padding: 0; }
+.lgap::before { content: ""; position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; margin: -4px; border-radius: 50%; background: var(--line); box-shadow: 0 0 0 1px var(--mute); }
+.lgap.on::before { left: 1px; right: 1px; top: 28px; width: auto; height: 12px; margin: 0; border-radius: 0 0 20px 20px; background: transparent; box-shadow: none; border: 4px solid var(--verb); border-top: 0; }
+.lgap.right::before { border-color: var(--ok); }
+.lgap.late::before { border-color: var(--sun); }
+.lgap.wrong::before { border-color: var(--bad); }
+.linked { font-size: 22px; }
+.day i.half { color: var(--almost); }

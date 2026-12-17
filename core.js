@@ -37,7 +37,10 @@ const S = Object.assign({
   tricky: {},       // id -> {t:'spell'|'num'|'grammar'|'word', a, cz, say, n, ok}
   readLvl: 1, readStreak: 0, readSeen: [], fitSeen: [],
   log: {},          // date -> {miss:[keys], spell:[words], num:[answers]}
-  rate: 0.85, sound: true, grammarSeen: {}
+  rate: 0.85, sound: true, grammarSeen: {},
+  sorted: {},       // sorting group id -> date it was sorted
+  progress: {},     // date -> ids of the steps finished in a day she has not completed yet
+  sameSeen: [], smallSeen: []
 }, JSON.parse(localStorage.getItem(KEY) || "{}"));
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } }
 function logFor(date) { return S.log[date] || (S.log[date] = { miss: [], spell: [], num: [] }); }
@@ -53,11 +56,52 @@ const DAY_KEYS = DAYWORDS.map(d => {
   return k;
 });
 const SKIP_TOPICS = /everyday phrases|Giving opinions|Word building/i;
-const CHECK_ORDER = (() => {
-  const seen = new Set(DAY_KEYS), rest = [];
-  ["A2", "B1"].forEach(l => VOCAB.forEach(v => { if (v.lvl === l && !seen.has(v.id) && !SKIP_TOPICS.test(v.topic) && !/…|\.\.\./.test(v.en)) { seen.add(v.id); rest.push(v.id); } }));
-  return DAY_KEYS.concat(rest);
+// every single English form -> key ("afraid / scared" gives afraid and scared), to find the maturita words in her lists
+const ALT = {};
+Object.values(WORDS).forEach(w => w.en.toLowerCase().split(/\s*\/\s*|,\s*/).forEach(p => { p = p.replace(/\(.*?\)/g, "").replace(/^to /, "").trim(); if (p && !ALT[p]) ALT[p] = w.key; }));
+function findKey(en) { const e = en.toLowerCase(), b = e.replace(/\(.*?\)/g, "").replace(/^to /, "").trim(); return BY_EN[e] || ALT[b] || ALT[e] || null; }
+
+/* ---------- sorting groups: big chunks of words she can tick off at once ---------- */
+// first the words from the real maturita tests, then the rest of the A2 and B1 lists, topic by topic
+const SORT_GROUPS = (() => {
+  const used = new Set(), out = [];
+  const add = (id, name, lvl, keys) => {
+    keys = keys.filter(k => k && !used.has(k)); keys.forEach(k => used.add(k));
+    const parts = Math.ceil(keys.length / 30);
+    for (let p = 0; p < parts; p++) {
+      const chunk = keys.slice(Math.round(p * keys.length / parts), Math.round((p + 1) * keys.length / parts));
+      out.push({ id: id + (parts > 1 ? "-" + (p + 1) : ""), name: name + (parts > 1 ? " (" + (p + 1) + "/" + parts + ")" : ""), lvl, keys: chunk, exam: id.startsWith("t-") });
+    }
+  };
+  const make = (en, cz, lvl, topic, ex) => {
+    let k = findKey(en);
+    if (!k) { k = "t-" + slug(en); WORDS[k] = WORDS[k] || { key: k, en, cz, lvl, topic }; }
+    if (ex && !WORDS[k].senses) WORDS[k].ex = ex;
+    return k;
+  };
+  TEST_GROUPS.forEach(g => {
+    const keys = g.trap ? TRAPS.map(t => make(t[0], t[1], "B1", g.name, t[2]))
+      : g.words.split("|").map(x => { const [en, cz] = x.split("="); return make(en, cz, g.lvl, g.name); });
+    add(g.id, "⭐ " + g.name, g.lvl, keys);
+  });
+  add("days", "Slova s větami", "A2", DAY_KEYS.slice());
+  ["A2", "B1"].forEach(l => {
+    const topics = [];
+    VOCAB.forEach(v => { if (v.lvl === l && !SKIP_TOPICS.test(v.topic) && !/…|\.\.\./.test(v.en) && !topics.includes(v.topic)) topics.push(v.topic); });
+    topics.forEach(t => add(l + "-" + slug(t), t, l, VOCAB.filter(v => v.lvl === l && v.topic === t && !/…|\.\.\./.test(v.en)).map(v => v.id)));
+  });
+  return out;
 })();
+const SORT_KEYS = SORT_GROUPS.flatMap(g => g.keys);
+// the order new words of the day come in: trap words and A2 test words in turn, then B1 test words, then the rest
+const PRIORITY = (() => {
+  const g = id => (SORT_GROUPS.filter(x => x.id === id || x.id.startsWith(id + "-")).flatMap(x => x.keys));
+  const traps = g("t-traps"), a2 = ["t-time", "t-verbs", "t-people", "t-free", "t-describe"].flatMap(g), mix = [];
+  for (let i = 0; i < Math.max(traps.length, a2.length); i++) { if (a2[i]) mix.push(a2[i]); if (traps[i]) mix.push(traps[i]); }
+  return [...new Set(mix.concat(SORT_KEYS))];
+})();
+function sortedCount() { return SORT_GROUPS.filter(g => S.sorted[g.id]).length; }
+function nextSortGroup() { return SORT_GROUPS.find(g => !S.sorted[g.id]) || null; }
 // every word-form we know, for "is this a different real word?" in spelling checks
 const REAL = new Set(["want", "won't", "wont", "than", "then", "were", "where", "we're", "there", "their", "they're", "quite", "quiet", "of", "off", "to", "too", "two", "its", "it's", "your", "you're", "form", "from", "live", "life", "leave", "sea", "see", "buy", "by", "here", "hear", "wear", "write", "right", "know", "now", "no", "new", "knew", "whole", "hole", "weather", "whether", "accept", "except", "lose", "loose", "dessert", "desert", "dairy", "diary", "advice", "advise", "lend", "land", "sit", "set", "sat", "bad", "bed", "man", "men", "an", "and", "in", "on", "at", "is", "as", "his", "has", "he's", "this", "these", "thing", "think", "three", "tree", "free", "through", "though", "thought", "taught", "walk", "work", "word", "world", "will", "well", "wall", "fill", "feel", "fell", "fall", "full", "fool", "food", "good", "god", "boat", "boot", "coat", "cot", "cat", "cut", "hat", "hot", "hut", "pen", "pan", "pin", "ten", "tin", "ton", "sun", "son", "won", "one", "for", "four", "fore", "meet", "meat", "week", "weak", "pair", "pear", "piece", "peace", "plane", "plain", "road", "rode", "sail", "sale", "tail", "tale", "wait", "weight", "way", "weigh", "which", "witch", "would", "wood", "flower", "flour", "hour", "our", "aunt", "ant", "berry", "bury", "cheap", "chip", "ship", "sheep", "shop", "chop", "leg", "lag", "bag", "big", "beg", "bug", "dog", "dig", "pig", "peg", "spring", "string"]);
 Object.values(WORDS).forEach(w => w.en.toLowerCase().split(/[\s\/]+/).forEach(x => { if (/^[a-z']+$/.test(x)) REAL.add(x); }));
@@ -75,9 +119,10 @@ function wrongAnswer(k, date) { const w = wstate(k); if (w.st === "known") { w.s
 function dayWordFor(date) {
   if (S.dayWord[date]) return S.dayWord[date];
   const taken = new Set(Object.values(S.dayWord));
-  let k = CHECK_ORDER.find(x => !taken.has(x) && wstate(x).st === "wait" && WORDS[x].senses)
-       || CHECK_ORDER.find(x => !taken.has(x) && wstate(x).st === "wait")
-       || DAY_KEYS.find(x => !taken.has(x) && wstate(x).st === "new");
+  // words she marked "I don't know" when sorting, the most useful first; if she has sorted nothing yet, a word from the test lists
+  let k = PRIORITY.find(x => !taken.has(x) && wstate(x).st === "wait" && (WORDS[x].senses || WORDS[x].ex))
+       || PRIORITY.find(x => !taken.has(x) && wstate(x).st === "wait")
+       || PRIORITY.find(x => !taken.has(x) && wstate(x).st === "new" && (WORDS[x].senses || WORDS[x].ex));
   if (!k) return null;
   S.dayWord[date] = k; save();
   return k;

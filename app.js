@@ -9,17 +9,20 @@ function nextLessonDate() {
 }
 function stepsFor(date) {
   const d = dayNum(date);
-  const ears = ["numbers", "spell", "snowman"][((d % 3) + 3) % 3];
-  const last = ["read", "listen", "pick", "read", "memory", "listen", "fits"][((d % 7) + 7) % 7];
-  return [
-    { id: "check", icon: "🔍", run: (h, o, c) => gWordCheck(h, Object.assign({ n: 8 }, o), c) },
+  const ears = ["numbers", "spell", "numbers", "snowman"][((d % 4) + 4) % 4];
+  const last = ["read", "same", "small", "listen", "fits", "same", "small", "memory"][((d % 8) + 8) % 8];
+  const steps = [];
+  // one chunk of words to sort each day, until every chunk is sorted
+  if (nextSortGroup() || S.sortDay === date) steps.push({ id: "sort", icon: "🧺", run: (h, o, c) => { S.sortDay = date; save(); gSort(h, o, c); } });
+  return steps.concat([
     { id: "review", icon: "🔁", run: gReview },
     { id: "new", icon: "🌱", run: gNewWord },
     { id: "rule", icon: "📘", run: gRule },
     { id: "grammar", icon: d % 2 ? "✏️" : "🎯", run: d % 2 ? gGap : gShoot },
     { id: ears, icon: { numbers: "🔢", spell: "🔤", snowman: "⛄" }[ears], run: { numbers: gNumbers, spell: gSpell, snowman: gSnowman }[ears] },
-    { id: last, icon: { read: "📖", listen: "🎧", pick: "👂", memory: "🃏", fits: "🧩" }[last], run: { read: (h, o, c) => gRead(h, o, c), listen: (h, o, c) => gRead(h, Object.assign({ listen: true }, o), c), pick: gPick, memory: gMemory, fits: gFits }[last] }
-  ];
+    { id: "link", icon: "🔗", run: gLink },
+    { id: last, icon: { read: "📖", listen: "🎧", same: "👯", small: "👂", memory: "🃏", fits: "🧩" }[last], run: { read: (h, o, c) => gRead(h, o, c), listen: (h, o, c) => gRead(h, Object.assign({ listen: true }, o), c), same: gSame, small: gSmall, memory: gMemory, fits: gFits }[last] }
+  ]);
 }
 
 /* ---------- home ---------- */
@@ -43,7 +46,7 @@ function renderHome() {
   const isToday = date === todayStr();
   today.innerHTML = '<p class="label">' + (isToday ? "Dnešní lekce" : todayStr() < START ? "První lekce" : "Lekce") + '</p><h2>' + esc(dateEN(date)) + '</h2><p class="cz-date">' + esc(dateCZ(date)) + "</p>" +
     '<p class="topic">📘 ' + esc(GRAMMAR[weekOf(date)].title) + "</p>";
-  const go = el("button", "btn primary huge", done ? "✓ Hotovo! Zopakovat?" : "Začít ▶");
+  const go = el("button", "btn primary huge", done ? "✓ Hotovo! Zopakovat?" : S.progress[date] ? "Pokračovat ▶" : "Začít ▶");
   go.onclick = () => location.hash = "#/lesson/" + date;
   today.append(go);
   if (done) {
@@ -59,6 +62,13 @@ function renderHome() {
     '<div class="stat"><b>' + S.learned.length + '</b><span>nových slov</span></div>' +
     '<div class="stat"><b>' + daysDone + '</b><span>hotových dní</span></div>';
   main.append(stats);
+  const nx = nextSortGroup();
+  if (nx) {
+    const sc = el("section", "sort-card");
+    sc.innerHTML = "<div><b>🧺 Roztřídit slova</b><small>Hotovo " + sortedCount() + " z " + SORT_GROUPS.length + " skupin. Odškrtni slova, která už umíš.</small></div>";
+    const b = el("button", "btn", "Třídit →"); b.onclick = () => location.hash = "#/sort"; sc.append(b);
+    main.append(sc);
+  }
   const forest = el("section", "forest");
   forest.innerHTML = '<h3>Tvůj les</h3><p class="trees">' + forestHTML(known) + '</p><p class="small">Každých 5 slov, která umíš = jeden strom 🌳. Nová slova jsou 🌱 a rostou.</p>';
   main.append(forest);
@@ -69,7 +79,10 @@ function renderLesson(date) {
   if (!date || date < START || date > END) { location.hash = "#/"; return; }
   const steps = stepsFor(date);
   const results = [];
+  // a day she stopped halfway goes on from the first step she hasn't finished
+  const prog = (!S.done[date] && S.progress[date]) || [];
   let idx = 0;
+  if (prog.length) { idx = steps.findIndex(s => !prog.includes(s.id)); if (idx < 0) idx = steps.length; }
   main.innerHTML = "";
   const top = el("div", "lesson-top");
   top.innerHTML = '<button class="btn ghost back">← Domů</button><div><h2>' + esc(dateEN(date)) + '</h2><p class="cz-date">' + esc(dateCZ(date)) + "</p></div>";
@@ -82,8 +95,15 @@ function renderLesson(date) {
     drawBar();
     host.innerHTML = "";
     const box = el("section", "stage hello-box");
+    if (idx > 0) {
+      box.innerHTML = '<img src="zuzana.webp" alt="" class="hello-img"><h2>Vítej zpátky, Zuzano! 🌿</h2><p class="big-sub">Pokračujeme tam, kde jsi skončila. Hotovo máš už ' + idx + " z " + steps.length + " kroků 💚</p>";
+      const go = el("button", "btn primary huge", "Pokračovat ▶"); go.onclick = () => { go.disabled = true; run(); };
+      const again = el("button", "btn ghost", "Začít den od začátku"); again.onclick = () => { delete S.progress[date]; save(); idx = 0; hello(); };
+      box.append(go, again); host.append(box); go.focus();
+      return;
+    }
     box.innerHTML = '<img src="zuzana.webp" alt="" class="hello-img"><h2>' + esc(pick(HELLO)) + '</h2><p class="big-sub">Dnes nás čeká:</p><ul class="plan">' +
-      "<li>🔍 kontrola slov, která už umíš</li><li>🌱 jedno nové slovo</li><li>📘 " + esc(GRAMMAR[weekOf(date)].cz) + "</li><li>🎮 dvě hry</li></ul>";
+      (steps[0].id === "sort" ? "<li>🧺 roztřídit pár slov, která už umíš</li>" : "") + "<li>🔁 opakování tvých slov</li><li>🌱 jedno nové slovo</li><li>📘 " + esc(GRAMMAR[weekOf(date)].cz) + "</li><li>🔗 tři věty na spojování</li><li>🎮 dvě hry</li></ul>";
     const b = el("button", "btn primary huge", "Jdeme na to! ▶"); b.onclick = () => { b.disabled = true; run(); };
     box.append(b); host.append(box); b.focus();
   }
@@ -93,18 +113,24 @@ function renderLesson(date) {
     if (idx >= steps.length) return finish();
     const st = steps[idx];
     try {
-      st.run(host, { date }, res => { results.push(res || {}); idx++; run(); });
-    } catch (e) { console.error(e); idx++; run(); }
+      st.run(host, { date }, res => { results.push(res || {}); stepDone(st); idx++; run(); });
+    } catch (e) { console.error(e); stepDone(st); idx++; run(); }
+  }
+  function stepDone(st) {
+    if (S.done[date]) return;   // replaying a finished day: nothing to remember
+    const p = S.progress[date] || (S.progress[date] = []);
+    if (!p.includes(st.id)) p.push(st.id);
+    save();
   }
   function finish() {
     drawBar();
-    S.done[date] = { at: todayStr() }; save();
+    S.done[date] = { at: todayStr() }; delete S.progress[date]; save();
     const L = logFor(date), nb = [];
     const dw = S.dayWord[date]; if (dw) nb.push([WORDS[dw].en, WORDS[dw].cz, "🌱"]);
     L.miss.forEach(k => { if (k !== dw && WORDS[k]) nb.push([WORDS[k].en, WORDS[k].cz, "🔁"]); });
     L.spell.forEach(w => { if (!nb.some(x => x[0].toLowerCase() === w.toLowerCase())) nb.push([w, (WORDS[BY_EN[w.toLowerCase()]] || {}).cz || "", "✏️"]); });
     L.num.forEach(a => nb.push([a, "", "🔢"]));
-    (L.check || []).forEach(k => { if (k !== dw && WORDS[k] && !nb.some(x => x[0] === WORDS[k].en)) nb.push([WORDS[k].en, WORDS[k].cz, "🔍"]); });
+
     const lvlUp = results.some(r => r.levelUp);
     host.innerHTML = "";
     const box = el("section", "stage finish");
@@ -125,6 +151,42 @@ function renderLesson(date) {
   hello();
 }
 
+/* ---------- sorting words (in the lesson with the teacher, or alone) ---------- */
+function renderSort(id) {
+  main.innerHTML = "";
+  const g = id && SORT_GROUPS.find(x => x.id === id);
+  if (g) {
+    const back = el("button", "btn ghost back", "← Všechny skupiny"); back.onclick = () => location.hash = "#/sort"; main.append(back);
+    const h = el("div", "lesson-host"); main.append(h);
+    sortBoard(h, g, r => {
+      const box = stage(h, "🧺 Hotovo!", "");
+      box.append(el("p", "big-sub", "Tahle slova už umíš: <b>" + r.known + " z " + r.total + "</b> 🌳"));
+      const nx = nextSortGroup();
+      if (nx) { const b = el("button", "btn primary huge", "Další skupina →"); b.onclick = () => location.hash = "#/sort/" + nx.id; box.append(b); }
+      const all = el("button", "btn", "Všechny skupiny"); all.onclick = () => location.hash = "#/sort"; box.append(all);
+      if (r.known) fanfare();
+    });
+    return;
+  }
+  const box = el("section", "page");
+  const done = sortedCount(), known = Object.values(S.words).filter(w => w.st === "known").length;
+  box.innerHTML = "<h2>🧺 Roztřídit slova</h2><p class='help'>Nejrychlejší způsob, jak najít slova, která už umíš. Ve skupině klepneš jen na ta, která <b>neznáš</b>. Ostatní se odškrtnou a už je nebudeme učit. Ideální na hodinu s paní učitelkou, ale jde to i samotné.</p>" +
+    '<div class="stats"><div class="stat"><b>' + done + " / " + SORT_GROUPS.length + '</b><span>skupin hotovo</span></div><div class="stat"><b>' + known + '</b><span>slov umíš</span></div><div class="stat"><b>' + Object.values(S.words).filter(w => w.st === "wait").length + '</b><span>slov na učení</span></div></div>';
+  const nx = nextSortGroup();
+  if (nx) { const b = el("button", "btn primary huge", "▶ Pokračovat: " + esc(nx.name)); b.onclick = () => location.hash = "#/sort/" + nx.id; box.append(b); }
+  let lastHead = "";
+  const list = el("div", "sort-list");
+  SORT_GROUPS.forEach(x => {
+    const head = x.exam ? "⭐ Slova z maturitních testů" : x.id === "days" || x.id.startsWith("days-") ? "Slova s větami" : "Další slova " + x.lvl;
+    if (head !== lastHead) { list.append(el("h3", "", head)); lastHead = head; }
+    const kn = x.keys.filter(k => S.words[k] && S.words[k].st === "known").length;
+    const b = el("button", "sort-row" + (S.sorted[x.id] ? " done" : ""), "<span>" + esc(x.name.replace(/^⭐ /, "")) + "</span><small>" + (S.sorted[x.id] ? "✓ umíš " + kn + " z " + x.keys.length : x.keys.length + " slov") + "</small>");
+    b.onclick = () => location.hash = "#/sort/" + x.id;
+    list.append(b);
+  });
+  box.append(list); main.append(box);
+}
+
 /* ---------- calendar ---------- */
 function renderCalendar() {
   main.innerHTML = "";
@@ -138,7 +200,7 @@ function renderCalendar() {
     const row = el("div", "days");
     dates.slice(w * 7, w * 7 + 7).forEach(d => {
       const pd = parseD(d);
-      const b = el("button", "day" + (S.done[d] ? " done" : "") + (d === t ? " today" : ""), "<small>" + DAYS_EN[pd.getDay()].slice(0, 3) + "</small><b>" + pd.getDate() + "</b><small>" + MONTHS_EN[pd.getMonth()].slice(0, 3) + "</small>" + (S.done[d] ? "<i>✓</i>" : ""));
+      const b = el("button", "day" + (S.done[d] ? " done" : "") + (d === t ? " today" : ""), "<small>" + DAYS_EN[pd.getDay()].slice(0, 3) + "</small><b>" + pd.getDate() + "</b><small>" + MONTHS_EN[pd.getMonth()].slice(0, 3) + "</small>" + (S.done[d] ? "<i>✓</i>" : S.progress[d] ? "<i class='half'>½</i>" : ""));
       b.onclick = () => location.hash = "#/lesson/" + d;
       row.append(b);
     });
@@ -154,8 +216,8 @@ function renderCards() {
   const box = el("section", "page");
   box.innerHTML = "<h2>🃏 Kartičky</h2>";
   const dirs = el("div", "seg");
-  let dir = sessionStorage.getItem("cardDir") || "cz";
-  [["cz", "Česky → anglicky"], ["en", "Anglicky → česky"]].forEach(([v, lab]) => { const b = el("button", "segb" + (dir === v ? " on" : ""), lab); b.onclick = () => { sessionStorage.setItem("cardDir", v); renderCards(); }; dirs.append(b); });
+  let dir = sessionStorage.getItem("cardDir") || "en";
+  [["en", "Anglicky → česky"], ["cz", "Česky → anglicky"]].forEach(([v, lab]) => { const b = el("button", "segb" + (dir === v ? " on" : ""), lab); b.onclick = () => { sessionStorage.setItem("cardDir", v); renderCards(); }; dirs.append(b); });
   box.append(dirs);
   const src = el("div", "seg");
   let which = sessionStorage.getItem("cardSrc") || "learn";
@@ -192,25 +254,46 @@ function renderCards() {
 
 /* ---------- games to play freely ---------- */
 const FREE = [
-  ["🎯", "Sestřel špatné", "Gramatika · část 9", (h, c) => gShoot(h, { date: todayStr() }, c)],
-  ["✏️", "Doplň jedno slovo", "Gramatika · část 10", (h, c) => gGap(h, { date: todayStr() }, c)],
-  ["🔢", "Chytej čísla", "Poslech · část 3", (h, c) => gNumbers(h, { date: nextLessonDate(), n: 8 }, c)],
-  ["🔤", "Chytej písmenka", "Poslech · část 3", (h, c) => gSpell(h, { date: todayStr(), n: 5 }, c)],
-  ["⛄", "Zachraň sněhuláka", "Psaní slov", (h, c) => gSnowman(h, { date: todayStr(), n: 3 }, c)],
-  ["👂", "Poslouchej a vyber", "Poslech · části 1 a 4", (h, c) => gPick(h, { date: todayStr() }, c)],
+  ["🎯", "Sestřel špatné", "Gramatika · část 9", (h, c) => gShoot(h, { date: nextLessonDate(), n: 10 }, c)],
+  ["✏️", "Doplň jedno slovo", "Gramatika · část 10", (h, c) => gGap(h, { date: nextLessonDate(), n: 10 }, c)],
+  ["🔢", "Chytej čísla", "Poslech · část 3", (h, c) => gNumbers(h, { date: END, n: 15 }, c)],
+  ["🔤", "Chytej písmenka", "Poslech · část 3", (h, c) => gSpell(h, { date: todayStr(), n: 10 }, c)],
+  ["⛄", "Zachraň sněhuláka", "Psaní slov", (h, c) => gSnowman(h, { date: todayStr(), n: 5 }, c)],
+  ["🔊", "Poslouchej a vyber", "Poslech · části 1 a 4", (h, c) => gPick(h, { date: todayStr(), n: 12 }, c)],
   ["🎧", "Pravda, nebo ne?", "Poslech · část 2", (h, c) => gRead(h, { date: todayStr(), listen: true }, c)],
   ["📖", "Přečti a odpověz", "Čtení · části 5, 6, 7", (h, c) => gRead(h, { date: todayStr() }, c)],
   ["🧩", "Co se hodí?", "Čtení · část 8", (h, c) => gFits(h, { date: todayStr() }, c)],
-  ["🃏", "Pexeso", "Slova oběma směry", (h, c) => gMemory(h, { date: todayStr() }, c)]
+  ["🃏", "Pexeso", "Slova oběma směry", (h, c) => gMemory(h, { date: todayStr(), n: 6 }, c)],
+  ["👯", "Stejný význam?", "Čtení a poslech · části 2, 5–7", (h, c) => gSame(h, { date: nextLessonDate(), n: 10 }, c)],
+  ["👂", "Malá slovíčka", "Poslech · rychlá řeč", (h, c) => gSmall(h, { date: nextLessonDate(), n: 10 }, c)],
+  ["🔗", "Spoj slova", "Poslech · rychlá řeč + gramatika", (h, c) => gLink(h, { date: nextLessonDate(), n: 6, free: true }, c)]
 ];
+// a free game: when a round ends she can play the same game again straight away, as long as she likes
+function playFree(i) {
+  const [ic, name, , fn] = FREE[i];
+  main.innerHTML = "";
+  const back = el("button", "btn ghost back", "← Hry"); back.onclick = renderGames; main.append(back);
+  const h = el("div", "lesson-host"); main.append(h);
+  window.scrollTo(0, 0);
+  fn(h, r => {
+    h.innerHTML = "";
+    const s = el("section", "stage finish");
+    s.innerHTML = "<h2>" + esc(pick(DONE_MSG)) + "</h2>" +
+      (r && r.total ? "<p class='big-sub'>" + r.right + " / " + r.total + "</p>" : r && r.skip ? "<p class='big-sub'>Na tuhle hru zatím nemáš dost slov. Udělej první lekci 🌱</p>" : "");
+    const row = el("div", "play-row");
+    if (!(r && r.skip)) { const again = el("button", "btn primary huge", ic + " Ještě jednou!"); again.onclick = () => playFree(i); row.append(again); }
+    const other = el("button", "btn", "🎮 Jiná hra"); other.onclick = renderGames; row.append(other);
+    s.append(row); h.append(s);
+  });
+}
 function renderGames() {
   main.innerHTML = "";
   const box = el("section", "page");
   box.innerHTML = "<h2>🎮 Hry</h2><p class='help'>Tady si můžeš zahrát kteroukoli hru, kdy chceš. Každá hra trénuje jednu část maturity.</p>";
   const grid = el("div", "game-grid");
-  FREE.forEach(([ic, name, part, fn]) => {
+  FREE.forEach(([ic, name, part], i) => {
     const b = el("button", "game-tile", "<span class='gi'>" + ic + "</span><b>" + esc(name) + "</b><small>" + esc(part) + "</small>");
-    b.onclick = () => { main.innerHTML = ""; const back = el("button", "btn ghost back", "← Hry"); back.onclick = renderGames; main.append(back); const h = el("div", "lesson-host"); main.append(h); fn(h, r => { h.innerHTML = ""; const s = el("section", "stage finish"); s.innerHTML = "<h2>" + esc(pick(DONE_MSG)) + "</h2>" + (r && r.total ? "<p class='big-sub'>" + r.right + " / " + r.total + "</p>" : r && r.skip ? "<p class='big-sub'>Na tuhle hru zatím nemáš dost slov. Udělej první lekci 🌱</p>" : ""); const a = el("button", "btn primary", "Další hra"); a.onclick = renderGames; s.append(a); h.append(s); }); };
+    b.onclick = () => playFree(i);
     grid.append(b);
   });
   box.append(grid); main.append(box);
@@ -225,6 +308,7 @@ function renderWords() {
   const tricky = Object.entries(S.tricky);
   box.innerHTML = "<h2>📚 Moje slova</h2>" +
     '<div class="stats"><div class="stat"><b>' + knownCount() + '</b><span>umíš</span></div><div class="stat"><b>' + learning.length + '</b><span>nových slov</span></div><div class="stat"><b>' + tricky.length + '</b><span>záludných</span></div></div>';
+  const sb = el("button", "btn primary", "🧺 Roztřídit slova (" + sortedCount() + " / " + SORT_GROUPS.length + ")"); sb.onclick = () => location.hash = "#/sort"; box.append(sb);
   const sec = (title, inner) => { const d = el("details", "wsec"); d.innerHTML = "<summary>" + title + "</summary>"; d.append(inner); box.append(d); return d; };
   const ul1 = el("ul", "wlist");
   learning.slice().reverse().forEach(k => { const w = WORDS[k], st = S.words[k]; const li = el("li", "", "<b>" + esc(w.en) + "</b> <span>" + esc(w.cz) + "</span> <i title='jak dobře to umíš'>" + "🍃".repeat(Math.min(5, st.box || 1)) + "</i>"); li.prepend(speakBtn(w.en, "small")); ul1.append(li); });
@@ -274,6 +358,7 @@ function route() {
   const [page, arg] = h.split("/");
   if (page === "lesson") renderLesson(arg);
   else if (page === "calendar") renderCalendar();
+  else if (page === "sort") renderSort(arg);
   else if (page === "cards") renderCards();
   else if (page === "games") renderGames();
   else if (page === "words") renderWords();
