@@ -394,6 +394,17 @@ function renderSettings() {
   const imp = el("label", "btn", "📂 Nahrát zálohu<input type='file' accept='.json' hidden>");
   $("input", imp).onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { try { const d = JSON.parse(t); if (confirm("Nahradit současný pokrok zálohou?")) { localStorage.setItem(KEY, JSON.stringify(d)); location.reload(); } } catch (x) { alert("Tohle není záloha."); } }); };
   bk.append(exp, imp); box.append(bk);
+  // a clean start: everything on this device is forgotten (asks twice, so it can't happen by accident)
+  const rs = el("div", "setting");
+  rs.innerHTML = "<p>Začít úplně od začátku: smaže všechna slova, dny, les i chyby na tomhle zařízení.</p>";
+  const rb = el("button", "btn danger", "🔄 Začít úplně od začátku");
+  rb.onclick = () => {
+    if (!confirm("Opravdu smazat všechno a začít od začátku? Tohle nejde vrátit.\n\n(Tip: nejdřív si můžeš stáhnout zálohu.)")) return;
+    if (!confirm("Určitě? Všechna slova, dny a les zmizí.")) return;
+    localStorage.removeItem(KEY); sessionStorage.clear();
+    location.hash = "#/"; location.reload();
+  };
+  rs.append(rb); box.append(rs);
   if (!canSpeak) box.append(el("p", "warn", "Tento prohlížeč neumí číst nahlas. Otevři aplikaci v Chrome, Edge nebo Safari."));
   box.append(el("p", "small", "Skills for Success · made for Zuzana with 💚"));
   main.append(box);
