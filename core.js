@@ -109,15 +109,28 @@ Object.values(WORDS).forEach(w => w.en.toLowerCase().split(/[\s\/]+/).forEach(x 
 function wstate(k) { return S.words[k] || (S.words[k] = { st: "new", box: 0, due: 0 }); }
 function knownCount() { return Object.values(S.words).filter(w => w.st === "known" || (w.st === "learn" && w.box >= 4)).length; }
 function learningKeys() { return Object.keys(S.words).filter(k => S.words[k].st === "learn"); }
+// "Učím se": the words she is practising now (not the half-known ones). Never more than LEARN_MAX at a time.
+const LEARN_MAX = 10;
+function practiceKeys() { return Object.keys(S.words).filter(k => S.words[k].st === "learn" && !S.words[k].half && WORDS[k]); }
 
 // Leitner: box -> days until next time
 const BOX_DAYS = [0, 1, 2, 4, 7, 14, 30];
-function rightAnswer(k) { const w = wstate(k); if (w.st !== "learn") return; w.box = Math.min(6, (w.box || 1) + 1); w.due = realDay() + BOX_DAYS[w.box]; save(); }
+// right in the review: one step up, at most once a day. Right on 3 different days = she knows it: it moves to "Umím"
+// and makes room in "Učím se" for the next word. Returns true when the word has just moved to "Umím".
+function rightAnswer(k) {
+  const w = wstate(k); if (w.st !== "learn") return false;
+  const today = realDay();
+  if (w.lastOk === today) return false;
+  w.lastOk = today; w.box = Math.min(6, (w.box || 1) + 1); w.due = today + BOX_DAYS[w.box];
+  if (w.box >= 4) { w.st = "known"; delete w.half; save(); return true; }
+  save(); return false;
+}
 function wrongAnswer(k, date) { const w = wstate(k); if (w.st === "known") { w.st = "wait"; } else if (w.st === "learn") { w.box = 1; w.due = realDay() + 1; } const L = logFor(date); if (!L.miss.includes(k)) L.miss.push(k); save(); }
 
 /* daily word for a lesson date */
 function dayWordFor(date) {
   if (S.dayWord[date]) return S.dayWord[date];
+  if (practiceKeys().length >= LEARN_MAX) return null;   // "Učím se" is full: no new word until one is learned
   const taken = new Set(Object.values(S.dayWord));
   // words she marked "I don't know" when sorting, the most useful first; if she has sorted nothing yet, a word from the test lists
   let k = PRIORITY.find(x => !taken.has(x) && wstate(x).st === "wait" && (WORDS[x].senses || WORDS[x].ex))

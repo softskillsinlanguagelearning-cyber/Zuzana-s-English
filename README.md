@@ -14,6 +14,14 @@ Each lesson is named by its date, not a number. She can work ahead or catch up, 
 6. 🔗 **Link the words** (as in the PAPE app): 3 sentences from the grammar of the week. She taps where the words join in fast speech (*pick‿it‿up*), then says the sentence three times.
 7. One more game: 📖 read & answer, 🎧 listen true/false, 👯 *Same meaning?* (two sentences, same or different: synonyms, rewordings from real tests, trap words), 👂 *Small words* (I'd = I would or I had? can / can't, want / won't, gonna), 🧩 *Who fits?* (part 8), or 🃏 memory pairs.
 8. 🏁 **Finish**: lots of praise and a **📓 notebook list** of today's tricky words and numbers to copy by hand.
+## Her word boxes (Slova page)
+
+- 🌳 **Umím**: known, not practised.
+- 🌱 **Učím se**: the words she practises now, **never more than 10**. One new word a day comes in from 🟧 while there is room. A word she gets right in the review on **3 different days** moves to 🌳 by itself and makes room.
+- 🟨 **Trochu znám**: half known; 1–2 of them come back in the review now and then. They don't count towards the 10.
+- 🟧 **Neznám**: all the other unknown words, waiting their turn.
+
+She can tap any word on the Slova page and move it to another box. After each move, **↩ Vrátit zpět** puts it back where it came from.
 Mistakes (misspelt words, numbers, grammar sentences) are saved and come back in later games until she gets them right twice.
 
 **Spelling rule:** a small slip that is still clearly the right word counts as right, and she sees the exact spelling. A slip that makes a different real word (*want* / *won't*, *than* / *then*) counts as wrong.

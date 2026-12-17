@@ -233,11 +233,12 @@ function gSort(host, o, done) {
 
 /* ---------- 2. Review of her words (English -> Czech): say or write, then options ---------- */
 function reviewKeys(date) {
-  const now = realDay(), learning = learningKeys();
-  const today = S.dayWord[date];
-  const recent = S.learned.filter(k => k !== today).slice(-3);
-  const due = learning.filter(k => k !== today && S.words[k].due <= now && !recent.includes(k));
-  return shuffle(recent.concat(shuffle(due).slice(0, 6)));
+  // the words in "Učím se" that are due (at most 10 exist), her last 3 new words, and 1–2 half-known words
+  const now = realDay(), today = S.dayWord[date], practice = practiceKeys();
+  const recent = S.learned.filter(k => k !== today && practice.includes(k)).slice(-3);
+  const due = practice.filter(k => k !== today && S.words[k].due <= now && !recent.includes(k));
+  const half = learningKeys().filter(k => S.words[k].half && S.words[k].due <= now);
+  return shuffle(recent.concat(shuffle(due).slice(0, 7), shuffle(half).slice(0, 2)));
 }
 function gReview(host, o, done) {
   const keys = o.keys || reviewKeys(o.date);
@@ -249,7 +250,7 @@ function gReview(host, o, done) {
     counterLine(box, i, keys.length);
     const k = keys[i], w = WORDS[k], st = wstate(k);
     askWord(area, k, level => {
-      if (level === "produced" || level === "almost") { right++; rightAnswer(k); ding(); feedback(area, true, praise() + " <b>" + esc(w.en) + "</b> = " + esc(w.cz)); }
+      if (level === "produced" || level === "almost") { right++; const grown = rightAnswer(k); ding(); feedback(area, true, praise() + " <b>" + esc(w.en) + "</b> = " + esc(w.cz) + (grown ? "<br>🎉 Tohle slovo už umíš! Jde do 🌳 a uvolnilo místo pro nové." : "")); if (grown) fanfare(); }
       else if (level === "chose") { st.due = realDay() + 1; save(); const L = logFor(o.date); if (!L.miss.includes(k)) L.miss.push(k); feedback(area, "almost", "Poznala jsi ho 👍 Zítra si ho zkusíš říct sama: <b>" + esc(w.en) + "</b> = " + esc(w.cz) + " 📝"); }
       else { wrongAnswer(k, o.date); feedback(area, "almost", soft() + " <b>" + esc(w.en) + "</b> = " + esc(w.cz) + " 📝"); }
       nextBtn(area, i + 1 < keys.length ? "Další →" : "Hotovo →", () => { i++; i < keys.length ? show() : done({ right, total: keys.length }); });
@@ -716,7 +717,7 @@ function gPick(host, o, done) {
       b.onclick = () => {
         $$("button.opt", area).forEach(y => y.disabled = true);
         const ok = x.key === k; b.classList.add(ok ? "right" : "wrong");
-        if (ok) { right++; ding(); if (st.st === "learn") rightAnswer(k); else { st.rc = null; save(); } feedback(area, true, praise() + " <b>" + esc(w.en) + "</b> = " + esc(w.cz)); }
+        if (ok) { right++; ding(); feedback(area, true, praise() + " <b>" + esc(w.en) + "</b> = " + esc(w.cz)); }
         else { bloop(); $$("button.opt", area).forEach(y => { if ($("span", y).textContent === w.cz) y.classList.add("right"); }); wrongAnswer(k, o.date); feedback(area, "almost", "<b>" + esc(w.en) + "</b> = " + esc(w.cz) + " 📝"); }
         nextBtn(area, i + 1 < keys.length ? "Další →" : "Hotovo →", () => { i++; i < keys.length ? show() : done({ right, total: keys.length }); });
       };

@@ -103,7 +103,7 @@ function renderLesson(date) {
       return;
     }
     box.innerHTML = '<img src="zuzana.webp" alt="" class="hello-img"><h2>' + esc(pick(HELLO)) + '</h2><p class="big-sub">Dnes nás čeká:</p><ul class="plan">' +
-      (steps[0].id === "sort" ? "<li>🧺 roztřídit pár slov, která už umíš</li>" : "") + "<li>🔁 opakování tvých slov</li><li>🌱 jedno nové slovo</li><li>📘 " + esc(GRAMMAR[weekOf(date)].cz) + "</li><li>🔗 tři věty na spojování</li><li>🎮 dvě hry</li></ul>";
+      (steps[0].id === "sort" ? "<li>🧺 roztřídit pár slov, která už umíš</li>" : "") + "<li>🔁 opakování tvých slov</li>" + (S.dayWord[date] || practiceKeys().length < LEARN_MAX ? "<li>🌱 jedno nové slovo</li>" : "<li>🌱 žádné nové slovo – Učím se je plná, procvičujeme</li>") + "<li>📘 " + esc(GRAMMAR[weekOf(date)].cz) + "</li><li>🔗 tři věty na spojování</li><li>🎮 dvě hry</li></ul>";
     const b = el("button", "btn primary huge", "Jdeme na to! ▶"); b.onclick = () => { b.disabled = true; run(); };
     box.append(b); host.append(box); b.focus();
   }
@@ -301,21 +301,37 @@ function renderGames() {
 
 /* ---------- my words ---------- */
 // she can tap any word and move it to another box if she sorted it wrongly
-const BOXES = [["known", "🌳 Umím"], ["half", "🟨 Trochu znám"], ["dunno", "🟧 Neznám"]];
+const BOXES = [["known", "🌳 Umím"], ["learning", "🌱 Učím se"], ["half", "🟨 Trochu znám"], ["dunno", "🟧 Neznám"]];
 function boxOf(k) { const st = S.words[k] || {}; return st.st === "known" ? "known" : st.st === "learn" && st.half ? "half" : st.st === "learn" ? "learning" : st.st === "wait" ? "dunno" : "new"; }
-function moveWord(k, to) {
-  const st = wstate(k), isDay = S.learned.includes(k);
-  if (to === "known") { st.st = "known"; delete st.half; }
-  else if (to === "half") { if (st.st !== "learn") { st.st = "learn"; st.half = true; } st.box = 1; st.due = realDay() + 1; }
-  else if (isDay) { st.st = "learn"; delete st.half; st.box = 1; st.due = realDay() + 1; }   // a word of the day stays in her review
-  else { st.st = "wait"; delete st.half; st.box = 0; st.due = 0; }
-  save();
+function snapshot(k) { return { w: S.words[k] ? JSON.parse(JSON.stringify(S.words[k])) : null, inLearned: S.learned.includes(k) }; }
+function note(html) { $$(".undo-bar").forEach(x => x.remove()); const bar = el("div", "undo-bar", "<span>" + html + "</span>"); document.body.append(bar); clearTimeout(undoBar.t); undoBar.t = setTimeout(() => bar.remove(), 5000); }
+// after a move: a bar at the bottom says where the word went, with a button to put it back where it came from
+function undoBar(k, prev, lab) {
+  $$(".undo-bar").forEach(x => x.remove());
+  const bar = el("div", "undo-bar", "<span><b>" + esc(WORDS[k].en) + "</b> → " + esc(lab) + "</span>");
+  const b = el("button", "btn small-btn", "↩ Vrátit zpět");
+  b.onclick = () => {
+    if (prev.w) S.words[k] = prev.w; else delete S.words[k];
+    const i = S.learned.indexOf(k); if (prev.inLearned && i < 0) S.learned.push(k); if (!prev.inLearned && i >= 0) S.learned.splice(i, 1);
+    save(); bar.remove(); pop(); if (location.hash.startsWith("#/words")) renderWords();
+  };
+  bar.append(b); document.body.append(bar);
+  clearTimeout(undoBar.t); undoBar.t = setTimeout(() => bar.remove(), 10000);
 }
-function renderWords() {
+// returns false if "Učím se" is full
+function moveWord(k, to) {
+  const st = wstate(k);
+  if (to === "learning" && boxOf(k) !== "learning" && practiceKeys().length >= LEARN_MAX) return false;
+  if (to === "known") { st.st = "known"; delete st.half; }
+  else if (to === "half") { st.st = "learn"; st.half = true; st.box = 1; st.due = realDay() + 1; }
+  else if (to === "learning") { st.st = "learn"; delete st.half; st.box = 1; st.due = realDay() + 1; if (!S.learned.includes(k)) S.learned.push(k); }
+  else { st.st = "wait"; delete st.half; st.box = 0; st.due = 0; }
+  save(); return true;
+}function renderWords() {
   const openIds = $$(".wsec[open]").map(d => d.dataset.id), y = window.scrollY, again = !!$(".wsec");
   main.innerHTML = "";
   const box = el("section", "page");
-  const learning = S.learned.filter(k => WORDS[k] && boxOf(k) === "learning");
+  const learning = practiceKeys().sort((x, y) => S.learned.indexOf(y) - S.learned.indexOf(x));
   const half = Object.keys(S.words).filter(k => WORDS[k] && boxOf(k) === "half");
   const dunno = PRIORITY.filter(k => WORDS[k] && boxOf(k) === "dunno");
   const known = Object.keys(S.words).filter(k => WORDS[k] && boxOf(k) === "known");
@@ -323,7 +339,7 @@ function renderWords() {
   box.innerHTML = "<h2>📚 Moje slova</h2>" +
     '<div class="stats"><div class="stat"><b>' + knownCount() + '</b><span>umíš</span></div><div class="stat"><b>' + S.learned.length + '</b><span>nových slov</span></div><div class="stat"><b>' + tricky.length + '</b><span>záludných</span></div></div>';
   const sb = el("button", "btn primary", "🧺 Roztřídit slova (" + sortedCount() + " / " + SORT_GROUPS.length + ")"); sb.onclick = () => location.hash = "#/sort"; box.append(sb);
-  box.append(el("p", "help", "Spletla ses při třídění? <b>Klepni na slovo</b> a přesuň ho: 🌳 umím, 🟨 trochu znám, 🟧 neznám."));
+  box.append(el("p", "help", "Slova můžeš kdykoli přesunout: <b>klepni na slovo</b> a vyber krabičku. V krabičce <b>🌱 Učím se</b> je nejvýš " + LEARN_MAX + " slov. Když slovo řekneš správně ve 3 různých dnech, jde samo do 🌳 a přijde další z 🟧."));
   const sec = (id, title, inner) => { const d = el("details", "wsec"); d.dataset.id = id; d.innerHTML = "<summary>" + title + "</summary>"; d.append(inner); box.append(d); return d; };
   const row = (k, extra) => {
     const w = WORDS[k], li = el("li", "movable", "<b>" + esc(w.en) + "</b> <span>" + esc(w.cz) + "</span>" + (extra || ""));
@@ -333,8 +349,13 @@ function renderWords() {
       const open = $(".mover", li); $$(".mover").forEach(m => m.remove()); if (open) return;
       const m = el("div", "mover"), cur = boxOf(k);
       BOXES.forEach(([to, lab]) => {
-        const b = el("button", "btn small-btn" + ((cur === to || (cur === "learning" && to === "dunno")) ? " on" : ""), lab);
-        b.onclick = () => { moveWord(k, to); pop(); renderWords(); };
+        const b = el("button", "btn small-btn" + (cur === to ? " on" : ""), lab);
+        b.onclick = () => {
+          if (cur === to) return;
+          const prev = snapshot(k);
+          if (!moveWord(k, to)) { bloop(); note("🌱 Učím se je plná (" + LEARN_MAX + " slov). Až se nějaké naučíš, uvolní se místo."); return; }
+          pop(); renderWords(); undoBar(k, prev, lab);
+        };
         m.append(b);
       });
       li.append(m);
@@ -343,13 +364,13 @@ function renderWords() {
   };
   const list = (keys, cls, extra) => { if (!keys.length) return el("p", "", "Zatím žádná."); const ul = el("ul", "wlist" + (cls ? " " + cls : "")); keys.forEach(k => ul.append(row(k, extra && extra(k)))); return ul; };
   const leaves = k => " <i title='jak dobře to umíš'>" + "🍃".repeat(Math.min(5, S.words[k].box || 1)) + "</i>";
-  sec("new", "🌱 Moje nová slova (" + learning.length + ")", list(learning.slice().reverse(), "", leaves));
-  sec("half", "🟨 Poznám je, ale opakuju (" + half.length + ")", list(half, "", leaves));
-  sec("dunno", "🟧 Slova, která se naučím (" + dunno.length + ")", list(dunno, "cols"));
+  sec("new", "🌱 Učím se (" + learning.length + " / " + LEARN_MAX + ")", list(learning, "", leaves));
+  sec("half", "🟨 Trochu znám (" + half.length + ")", list(half, "", leaves));
+  sec("dunno", "🟧 Neznám (" + dunno.length + ")", list(dunno, "cols"));
   const ul2 = el("ul", "wlist");
   tricky.forEach(([id, t]) => { const txt = t.t === "grammar" ? t.it[0].replace("___", "<u>" + esc(t.a) + "</u>") : esc(t.a); ul2.append(el("li", "", { spell: "✏️", num: "🔢", grammar: "📘", word: "🔁" }[t.t] + " " + txt)); });
   sec("tricky", "🦊 Záludná (" + tricky.length + ")", ul2.children.length ? ul2 : el("p", "", "Žádná! 🎉"));
-  sec("known", "🌳 Slova, která už umíš (" + known.length + ")", list(known, "cols"));
+  sec("known", "🌳 Umím (" + known.length + ")", list(known, "cols"));
   main.append(box);
   if (again) { $$(".wsec", box).forEach(d => d.open = openIds.includes(d.dataset.id)); window.scrollTo(0, y); }
   else $(".wsec", box).open = true;
@@ -381,6 +402,7 @@ function renderSettings() {
 /* ---------- router ---------- */
 function route() {
   speechSynthesis && canSpeak && speechSynthesis.cancel();
+  $$(".undo-bar").forEach(x => x.remove());
   const h = location.hash.replace(/^#\/?/, "");
   $$(".nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#/" + h.split("/")[0]));
   const [page, arg] = h.split("/");
