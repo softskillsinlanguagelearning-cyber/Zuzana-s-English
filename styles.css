@@ -324,3 +324,9 @@ main { max-width: 880px; margin: 0 auto; padding: 18px max(14px, 3vw) 60px; }
 .lgap.wrong::before { border-color: var(--bad); }
 .linked { font-size: 22px; }
 .day i.half { color: var(--almost); }
+
+/* moving a word to another box (Slova page) */
+.wlist li.movable { cursor: pointer; }
+.wlist li.movable:hover { background: #fbfdf9; }
+.mover { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 2px; }
+.mover .btn.on { background: var(--soft); border-color: var(--leaf); font-weight: 700; }

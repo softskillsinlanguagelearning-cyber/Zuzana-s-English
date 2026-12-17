@@ -300,32 +300,60 @@ function renderGames() {
 }
 
 /* ---------- my words ---------- */
+// she can tap any word and move it to another box if she sorted it wrongly
+const BOXES = [["known", "🌳 Umím"], ["half", "🟨 Trochu znám"], ["dunno", "🟧 Neznám"]];
+function boxOf(k) { const st = S.words[k] || {}; return st.st === "known" ? "known" : st.st === "learn" && st.half ? "half" : st.st === "learn" ? "learning" : st.st === "wait" ? "dunno" : "new"; }
+function moveWord(k, to) {
+  const st = wstate(k), isDay = S.learned.includes(k);
+  if (to === "known") { st.st = "known"; delete st.half; }
+  else if (to === "half") { if (st.st !== "learn") { st.st = "learn"; st.half = true; } st.box = 1; st.due = realDay() + 1; }
+  else if (isDay) { st.st = "learn"; delete st.half; st.box = 1; st.due = realDay() + 1; }   // a word of the day stays in her review
+  else { st.st = "wait"; delete st.half; st.box = 0; st.due = 0; }
+  save();
+}
 function renderWords() {
+  const openIds = $$(".wsec[open]").map(d => d.dataset.id), y = window.scrollY, again = !!$(".wsec");
   main.innerHTML = "";
   const box = el("section", "page");
-  const learning = S.learned.filter(k => WORDS[k]);
-  const known = Object.keys(S.words).filter(k => S.words[k].st === "known" && WORDS[k]);
+  const learning = S.learned.filter(k => WORDS[k] && boxOf(k) === "learning");
+  const half = Object.keys(S.words).filter(k => WORDS[k] && boxOf(k) === "half");
+  const dunno = PRIORITY.filter(k => WORDS[k] && boxOf(k) === "dunno");
+  const known = Object.keys(S.words).filter(k => WORDS[k] && boxOf(k) === "known");
   const tricky = Object.entries(S.tricky);
   box.innerHTML = "<h2>📚 Moje slova</h2>" +
-    '<div class="stats"><div class="stat"><b>' + knownCount() + '</b><span>umíš</span></div><div class="stat"><b>' + learning.length + '</b><span>nových slov</span></div><div class="stat"><b>' + tricky.length + '</b><span>záludných</span></div></div>';
+    '<div class="stats"><div class="stat"><b>' + knownCount() + '</b><span>umíš</span></div><div class="stat"><b>' + S.learned.length + '</b><span>nových slov</span></div><div class="stat"><b>' + tricky.length + '</b><span>záludných</span></div></div>';
   const sb = el("button", "btn primary", "🧺 Roztřídit slova (" + sortedCount() + " / " + SORT_GROUPS.length + ")"); sb.onclick = () => location.hash = "#/sort"; box.append(sb);
-  const sec = (title, inner) => { const d = el("details", "wsec"); d.innerHTML = "<summary>" + title + "</summary>"; d.append(inner); box.append(d); return d; };
-  const ul1 = el("ul", "wlist");
-  learning.slice().reverse().forEach(k => { const w = WORDS[k], st = S.words[k]; const li = el("li", "", "<b>" + esc(w.en) + "</b> <span>" + esc(w.cz) + "</span> <i title='jak dobře to umíš'>" + "🍃".repeat(Math.min(5, st.box || 1)) + "</i>"); li.prepend(speakBtn(w.en, "small")); ul1.append(li); });
-  sec("🌱 Moje nová slova (" + learning.length + ")", ul1).open = true;
+  box.append(el("p", "help", "Spletla ses při třídění? <b>Klepni na slovo</b> a přesuň ho: 🌳 umím, 🟨 trochu znám, 🟧 neznám."));
+  const sec = (id, title, inner) => { const d = el("details", "wsec"); d.dataset.id = id; d.innerHTML = "<summary>" + title + "</summary>"; d.append(inner); box.append(d); return d; };
+  const row = (k, extra) => {
+    const w = WORDS[k], li = el("li", "movable", "<b>" + esc(w.en) + "</b> <span>" + esc(w.cz) + "</span>" + (extra || ""));
+    li.prepend(speakBtn(w.en, "small"));
+    li.onclick = e => {
+      if (e.target.closest(".mover")) return;
+      const open = $(".mover", li); $$(".mover").forEach(m => m.remove()); if (open) return;
+      const m = el("div", "mover"), cur = boxOf(k);
+      BOXES.forEach(([to, lab]) => {
+        const b = el("button", "btn small-btn" + ((cur === to || (cur === "learning" && to === "dunno")) ? " on" : ""), lab);
+        b.onclick = () => { moveWord(k, to); pop(); renderWords(); };
+        m.append(b);
+      });
+      li.append(m);
+    };
+    return li;
+  };
+  const list = (keys, cls, extra) => { if (!keys.length) return el("p", "", "Zatím žádná."); const ul = el("ul", "wlist" + (cls ? " " + cls : "")); keys.forEach(k => ul.append(row(k, extra && extra(k)))); return ul; };
+  const leaves = k => " <i title='jak dobře to umíš'>" + "🍃".repeat(Math.min(5, S.words[k].box || 1)) + "</i>";
+  sec("new", "🌱 Moje nová slova (" + learning.length + ")", list(learning.slice().reverse(), "", leaves));
+  sec("half", "🟨 Poznám je, ale opakuju (" + half.length + ")", list(half, "", leaves));
+  sec("dunno", "🟧 Slova, která se naučím (" + dunno.length + ")", list(dunno, "cols"));
   const ul2 = el("ul", "wlist");
   tricky.forEach(([id, t]) => { const txt = t.t === "grammar" ? t.it[0].replace("___", "<u>" + esc(t.a) + "</u>") : esc(t.a); ul2.append(el("li", "", { spell: "✏️", num: "🔢", grammar: "📘", word: "🔁" }[t.t] + " " + txt)); });
-  const half = Object.keys(S.words).filter(k => S.words[k].st === "learn" && S.words[k].half && WORDS[k]);
-  const ulh = el("ul", "wlist");
-  half.forEach(k => { const w = WORDS[k], st = S.words[k]; const li = el("li", "", "<b>" + esc(w.en) + "</b> <span>" + esc(w.cz) + "</span> <i>" + "🍃".repeat(Math.min(5, st.box || 1)) + "</i>"); li.prepend(speakBtn(w.en, "small")); ulh.append(li); });
-  sec("🔁 Poznám je, ale opakuju (" + half.length + ")", ulh.children.length ? ulh : el("p", "", "Zatím žádná."));
-  sec("🦊 Záludná (" + tricky.length + ")", ul2.children.length ? ul2 : el("p", "", "Žádná! 🎉"));
-  const ul3 = el("ul", "wlist cols");
-  known.forEach(k => ul3.append(el("li", "", "<b>" + esc(WORDS[k].en) + "</b> <span>" + esc(WORDS[k].cz) + "</span>")));
-  sec("🌳 Slova, která už umíš (" + known.length + ")", ul3);
+  sec("tricky", "🦊 Záludná (" + tricky.length + ")", ul2.children.length ? ul2 : el("p", "", "Žádná! 🎉"));
+  sec("known", "🌳 Slova, která už umíš (" + known.length + ")", list(known, "cols"));
   main.append(box);
+  if (again) { $$(".wsec", box).forEach(d => d.open = openIds.includes(d.dataset.id)); window.scrollTo(0, y); }
+  else $(".wsec", box).open = true;
 }
-
 /* ---------- settings ---------- */
 function renderSettings() {
   main.innerHTML = "";
